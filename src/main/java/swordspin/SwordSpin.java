@@ -7,6 +7,10 @@ import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper;
 import net.minecraft.client.KeyMapping;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.renderer.entity.state.ArmedEntityRenderState;
+import net.minecraft.client.renderer.entity.state.AvatarRenderState;
+import net.minecraft.world.entity.HumanoidArm;
 import net.minecraft.resources.Identifier;
 import net.minecraft.tags.ItemTags;
 import net.minecraft.util.Mth;
@@ -14,38 +18,125 @@ import net.minecraft.world.item.ItemStack;
 import org.lwjgl.glfw.GLFW;
 
 public class SwordSpin implements ClientModInitializer {
-    private static final float LENGTH = 30; // ticks (1.5 seconds)
     private static int age = -1;
     private static ItemStack spinning = ItemStack.EMPTY;
 
     @Override
     public void onInitializeClient() {
+        Config.load();
+        KeyMapping.Category category = KeyMapping.Category.register(Identifier.fromNamespaceAndPath("swordspin", "main"));
+        KeyMapping menu = KeyMappingHelper.registerKeyMapping(new KeyMapping(
+                "Sword Spin menu", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_K, category));
         KeyMapping key = KeyMappingHelper.registerKeyMapping(new KeyMapping(
                 "Spin sword", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_V,
-                KeyMapping.Category.register(Identifier.fromNamespaceAndPath("swordspin", "main"))));
+                category));
 
         ClientTickEvents.END_CLIENT_TICK.register(mc -> {
             if (mc.player == null) { age = -1; return; }
             ItemStack held = mc.player.getMainHandItem();
+            while (menu.consumeClick()) mc.gui.setScreen(new MenuScreen());
             while (key.consumeClick()) {
-                if (held.is(ItemTags.SWORDS)) { age = 0; spinning = held; }
+                start();
             }
-            // cancel on attack or item switch
-            if (age >= 0 && (++age > LENGTH || mc.player.swinging || held.getItem() != spinning.getItem())) age = -1;
+            // hitting a mob or player mid-inspect plays the flourish; mining cancels
+            if (age >= 0 && strike == null && mc.player.swinging) {
+                if (mc.crosshairPickEntity != null) startStrike();
+                else age = -1;
+            }
+            if (age >= 0 && (++age * Config.get("speed", 1) > keys()[keys().length - 1][0]
+                    || held.getItem() != spinning.getItem())) age = -1;
         });
     }
 
+    /** Flourish played when you hit something mid-inspect; starts from the current pose. */
+    private static void startStrike() {
+        float[] v = sample(0);
+        float angle = Mth.wrapDegrees(twirl(v));
+        strike = new float[][] {
+            {0, v[1], v[2], v[3], v[4], v[5], 0, angle},
+            {4, .25f, .30f, -.10f, 40, -40, 0, -70},  // wind up
+            {8, .48f, -.02f, -.42f, 10, 65, 0, 110},  // slash across
+            {13, .22f, .18f, -.15f, 70, -10, 0, 360}, // flick round
+            {17, 0, 0, 0, 0, 0, 0, 360},              // back to rest
+        };
+        age = 0;
+    }
+
+    public static void start() {
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.player == null) return;
+        ItemStack held = mc.player.getMainHandItem();
+        if (held.is(ItemTags.SWORDS)) { age = 0; spinning = held; strike = null; }
+    }
+
+    public static final String[] NAMES = {"Inspect", "Quick spin", "Butterfly", "High toss", "Reverse present", "Reverse grip", "Toss to reverse"};
+    // tick, toward centre, up, forward/back, turn, tilt, twirl
+    private static final float[][][] STYLES = {
+        {{0, 0, 0, 0, 0, 0, 0}, {9, .36f, .20f, -.12f, 75, 14, 0}, {26, .38f, .22f, -.12f, 88, 6, 0},
+         {34, .34f, .24f, -.14f, -96, -16, 0}, {50, .36f, .22f, -.12f, -80, -6, 0}, {57, .28f, .28f, -.14f, 70, 0, 25},
+         {68, .22f, .20f, -.08f, 70, 0, -372}, {76, 0, 0, 0, 0, 0, -360}},
+        {{0, 0, 0, 0, 0, 0, 0}, {6, .20f, .22f, -.05f, 65, 0, 20}, {22, .22f, .28f, -.05f, 65, 0, -370},
+         {30, 0, 0, 0, 0, 0, -360}},
+        {{0, 0, 0, 0, 0, 0, 0}, {7, .32f, .18f, -.10f, 80, 30, 0}, {13, .32f, .24f, -.10f, -90, -35, -180},
+         {19, .32f, .18f, -.10f, 90, 35, -180}, {25, .32f, .26f, -.10f, -90, -30, -360}, {33, .32f, .20f, -.10f, 80, 0, -360},
+         {42, 0, 0, 0, 0, 0, -360}},
+        {{0, 0, 0, 0, 0, 0, 0}, {8, .25f, -.05f, 0, 60, 0, 30}, {22, .30f, .62f, -.30f, 80, 0, -360},
+         {36, .25f, .05f, -.05f, 70, 0, -732}, {44, 0, 0, 0, 0, 0, -720}},
+        // 8th number: a held flip that the Twirls slider does not multiply
+        {{0, 0, 0, 0, 0, 0, 0, 0}, {10, .34f, .22f, -.30f, 35, 0, 0, 65}, {32, .36f, .24f, -.30f, -30, 8, 0, 65},
+         {40, .30f, .22f, -.20f, 40, 0, 0, 0}, {48, 0, 0, 0, 0, 0, 0, 0}},
+        {{0, 0, 0, 0, 0, 0, 0, 0}, {10, .34f, .26f, -.20f, 70, -10, 0, 180}, {30, .36f, .26f, -.20f, 100, -18, 0, 180},
+         {42, .26f, .22f, -.12f, 70, 0, -360, 180}, {52, 0, 0, 0, 0, 0, -360, 0}},
+        {{0, 0, 0, 0, 0, 0, 0, 0}, {14, .30f, .55f, -.35f, 60, 0, -360, 30}, {24, .34f, .22f, -.30f, 25, 0, -360, 65},
+         {44, .34f, .24f, -.30f, -20, 0, -360, 65}, {54, .25f, .35f, -.20f, 60, 0, -720, 0}, {60, 0, 0, 0, 0, 0, -720, 0}},
+    };
+
+    private static float[][] strike; // set while the attack flourish plays
+
+    private static float[][] keys() { return strike != null ? strike : STYLES[(int) Config.get("style", 0) % STYLES.length]; }
+
+    private static float[] sample(float partial) {
+        float[][] keys = keys();
+        float end = keys[keys.length - 1][0];
+        float time = Mth.clamp((age + partial) * Config.get("speed", 1), 0, end);
+        int i = 0;
+        while (i < keys.length - 2 && time > keys[i + 1][0]) i++;
+        float[] a = keys[i], b = keys[i + 1];
+        float t = Mth.clamp((time - a[0]) / (b[0] - a[0]), 0, 1);
+        t = t * t * (3 - 2 * t); // ease in and out
+        float[] v = new float[9];
+        for (int n = 1; n < a.length; n++) v[n] = a[n] + (b[n] - a[n]) * t;
+        v[8] = Math.min(1, Math.min(time, end - time) / 8); // blend for size
+        return v;
+    }
+
+    private static float twirl(float[] v) { return v[6] * Math.round(Config.get("spins", 1)) + v[7]; }
+
     public static void apply(PoseStack pose, ItemStack stack, float partial, int side) {
         if (age < 0 || stack.getItem() != spinning.getItem()) return;
-        float t = Mth.clamp((age + partial) / LENGTH, 0, 1);
-        float toss = Mth.sin(t * Mth.PI);                      // up and back down
-        float face = Math.min(1, Math.min(t, 1 - t) * 6);      // turn blade to camera
-        float ease = t * t * t * (t * (t * 6 - 15) + 10);      // slow, fast, slow
+        float[] v = sample(partial);
+        float size = 1 + (Config.get("size", 1) - 1) * v[8];
+        float center = Config.get("center", 1), height = Config.get("height", 1), turn = Config.get("turn", 1);
+        float px = side * 0.63f, py = -0.32f, pz = -0.65f; // middle of the sword
+        pose.translate(px - side * v[1] * center, py + v[2] * height, pz + v[3]);
+        pose.mulPose(Axis.ZP.rotationDegrees(side * v[5]));
+        pose.mulPose(Axis.YP.rotationDegrees(side * v[4] * turn));
+        pose.mulPose(Axis.XP.rotationDegrees(twirl(v)));
+        pose.scale(size, size, size);
+        pose.translate(-px, -py, -pz);
+    }
 
-        float px = side * 0.63f, py = -0.32f, pz = -0.65f;        // middle of the sword
-        pose.translate(px - side * 0.22f * toss, py + 0.28f * toss, pz);
-        pose.mulPose(Axis.YP.rotationDegrees(side * 65 * face));
-        pose.mulPose(Axis.XP.rotationDegrees(-1440 * ease));   // four full spins
+    public static void applyThirdPerson(PoseStack pose, ArmedEntityRenderState state, ItemStack stack, HumanoidArm arm) {
+        Minecraft mc = Minecraft.getInstance();
+        if (age < 0 || mc.player == null || stack.getItem() != spinning.getItem() || arm != mc.player.getMainArm()) return;
+        if (!(state instanceof AvatarRenderState avatar) || avatar.id != mc.player.getId()) return;
+        float[] v = sample(mc.getDeltaTracker().getGameTimeDeltaPartialTick(false));
+        float size = 1 + (Config.get("size", 1) - 1) * v[8];
+        float px = 0, py = 0.25f, pz = 0.03f; // middle of the sword in the hand
+        pose.translate(px, py + v[2] * 0.5f * Config.get("height", 1), pz);
+        pose.mulPose(Axis.YP.rotationDegrees(v[4] * Config.get("turn", 1)));
+        pose.mulPose(Axis.XP.rotationDegrees(twirl(v)));
+        pose.scale(size, size, size);
         pose.translate(-px, -py, -pz);
     }
 }
