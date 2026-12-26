@@ -1,0 +1,2 @@
+{ "required": true, "package": "swordspin.mixin", "compatibilityLevel": "JAVA_25",
+  "client": ["HandMixin"], "injectors": { "defaultRequire": 1 } }
