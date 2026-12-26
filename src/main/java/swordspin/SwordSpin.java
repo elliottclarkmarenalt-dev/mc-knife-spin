@@ -73,7 +73,7 @@ public class SwordSpin implements ClientModInitializer {
     }
 
     public static final String[] NAMES = {"Inspect", "Quick spin", "Butterfly", "High toss", "Reverse present", "Reverse grip", "Toss to reverse",
-            "Reap", "Axe flip", "Slam", "Spin jab"};
+            "Reap", "Axe flip", "Slam", "Spin jab", "Karambit"};
     // tick, toward centre, up, forward/back, turn, tilt, twirl
     private static final float[][][] STYLES = {
         {{0, 0, 0, 0, 0, 0, 0}, {9, .36f, .20f, -.12f, 75, 14, 0}, {26, .38f, .22f, -.12f, 88, 6, 0},
@@ -114,6 +114,18 @@ public class SwordSpin implements ClientModInitializer {
         {{0,0,0,0,0,0,0,0}, {10,.34f,.22f,-.30f,80,0,0,0}, {26,.36f,.26f,-.30f,80,-25,-360,0},
          {36,.36f,.28f,-.50f,0,0,-360,90}, {44,.34f,.22f,-.25f,-85,20,-360,0}, {58,.34f,.24f,-.25f,-85,10,-720,0},
          {68,0,0,0,0,0,-720,0}},
+        // 4 karambit: ring spins, reverse grip, spin back
+        {{0,0f,0f,0f,0,0,0,0},
+         {8,0.34f,0.44f,-0.22f,28,0,0,0},
+         {24,0.34f,0.44f,-0.22f,28,0,0,-1140},
+         {28,0.34f,0.4f,-0.22f,28,0,0,-1175},
+         {33,0.34f,0.4f,-0.22f,28,0,0,-1140},
+         {48,0.38f,0.66f,-0.24f,34,10,0,-1250},
+         {60,0.36f,0.68f,-0.24f,-55,-8,0,-1250},
+         {74,0.34f,0.66f,-0.22f,-48,0,0,-1265},
+         {86,0.3f,0.4f,-0.2f,28,0,0,-1860},
+         {90,0.3f,0.4f,-0.2f,28,0,0,-1875},
+         {100,0f,0f,0f,0,0,0,-1800}},
     };
 
     // only the netherite spear uses this one: baton twirl, thrust, flip back
@@ -140,7 +152,7 @@ public class SwordSpin implements ClientModInitializer {
 
     /** The animation chosen in the menu, or this weapon's default. */
     public static int styleFor(String id) {
-        int fallback = id.equals("netherite_sword") ? 7 : id.endsWith("_axe") ? 8
+        int fallback = id.equals("netherite_sword") ? 11 : id.endsWith("_axe") ? 8
                 : id.equals("breach_mace") ? 10 : id.endsWith("mace") ? 9 : 0;
         return (int) Config.get("anim." + id, fallback) % NAMES.length;
     }
@@ -175,6 +187,11 @@ public class SwordSpin implements ClientModInitializer {
         float size = 1 + (Config.get("size", 1) - 1) * v[8];
         float center = Config.get("center", 1), height = Config.get("height", 1), turn = Config.get("turn", 1);
         float px = side * 0.63f, py = -0.32f, pz = -0.65f; // middle of the sword
+        if (styleFor(weaponId(spinning)) == NAMES.length - 1) {
+            // Karambit turns around the end of the handle, like a finger ring
+            px = side * 0.631f; py = -0.663f; pz = -0.774f;
+        }
+        if (stack.is(Items.NETHERITE_SWORD)) { px -= side * 0.26f; py += 0.025f; } // the pack holds it nearer the middle
         pose.translate(px - side * v[1] * center, py + v[2] * height, pz + v[3]);
         pose.mulPose(Axis.ZP.rotationDegrees(side * v[5]));
         pose.mulPose(Axis.YP.rotationDegrees(side * v[4] * turn));
