@@ -29,10 +29,7 @@ public class MenuScreen extends Screen {
         });
 
         // right column: animation
-        addRenderableWidget(Button.builder(styleLabel(), b -> {
-            Config.set("style", (style() + 1) % SwordSpin.NAMES.length);
-            b.setMessage(styleLabel());
-        }).bounds(right, 20, 150, 20).build());
+        button("Weapon animations...", right, 20, () -> minecraft.gui.setScreen(new WeaponScreen(this)));
         slider("Speed", "speed", right, 42, 0.5f, 2f, 1f);
         slider("Twirls", "spins", right, 64, 1, 5, 1);
         slider("Size", "size", right, 86, 0.5f, 1.5f, 1f);
@@ -43,8 +40,6 @@ public class MenuScreen extends Screen {
         button("Done", right, 198, this::onClose);
     }
 
-    private static int style() { return (int) Config.get("style", 0) % SwordSpin.NAMES.length; }
-    private static Component styleLabel() { return Component.literal("Style: " + SwordSpin.NAMES[style()]); }
     private static Component imageLabel(String sword) {
         String file = Config.image(sword);
         return Component.literal(sword + ": " + (file.isEmpty() ? "default" : file));

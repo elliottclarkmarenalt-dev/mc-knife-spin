@@ -8,6 +8,7 @@ import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.client.renderer.entity.state.ArmedEntityRenderState;
 import net.minecraft.client.renderer.entity.state.AvatarRenderState;
 import net.minecraft.world.entity.HumanoidArm;
@@ -15,6 +16,8 @@ import net.minecraft.resources.Identifier;
 import net.minecraft.tags.ItemTags;
 import net.minecraft.util.Mth;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.item.enchantment.Enchantments;
 import org.lwjgl.glfw.GLFW;
 
 public class SwordSpin implements ClientModInitializer {
@@ -66,10 +69,11 @@ public class SwordSpin implements ClientModInitializer {
         Minecraft mc = Minecraft.getInstance();
         if (mc.player == null) return;
         ItemStack held = mc.player.getMainHandItem();
-        if (held.is(ItemTags.SWORDS)) { age = 0; spinning = held; strike = null; }
+        if (canInspect(held)) { age = 0; spinning = held; strike = null; }
     }
 
-    public static final String[] NAMES = {"Inspect", "Quick spin", "Butterfly", "High toss", "Reverse present", "Reverse grip", "Toss to reverse"};
+    public static final String[] NAMES = {"Inspect", "Quick spin", "Butterfly", "High toss", "Reverse present", "Reverse grip", "Toss to reverse",
+            "Reap", "Axe flip", "Slam", "Spin jab"};
     // tick, toward centre, up, forward/back, turn, tilt, twirl
     private static final float[][][] STYLES = {
         {{0, 0, 0, 0, 0, 0, 0}, {9, .36f, .20f, -.12f, 75, 14, 0}, {26, .38f, .22f, -.12f, 88, 6, 0},
@@ -93,7 +97,60 @@ public class SwordSpin implements ClientModInitializer {
 
     private static float[][] strike; // set while the attack flourish plays
 
-    private static float[][] keys() { return strike != null ? strike : STYLES[(int) Config.get("style", 0) % STYLES.length]; }
+    // one inspect per special weapon; Twirls slider still applies
+    private static final float[][][] WEAPONS = {
+        // 0 netherite sword: reap
+        {{0,0,0,0,0,0,0,0}, {10,.15f,.30f,-.25f,80,-55,0,-40}, {22,.55f,.15f,-.35f,60,70,0,60},
+         {34,.35f,.30f,-.25f,-90,0,-360,0}, {46,.35f,.28f,-.25f,-80,-10,-360,0}, {56,0,0,0,0,0,-360,0}},
+        // 1 axe: flip and catch
+        {{0,0,0,0,0,0,0,0}, {9,.30f,.30f,-.25f,60,25,0,0}, {18,.32f,.12f,-.20f,80,-20,0,-60},
+         {30,.30f,.45f,-.30f,75,0,-360,0}, {40,.34f,.20f,-.20f,-80,15,-360,0}, {52,.32f,.22f,-.20f,-90,5,-360,0},
+         {62,0,0,0,0,0,-360,0}},
+        // 2 density mace: heavy slam
+        {{0,0,0,0,0,0,0,0}, {12,.35f,.45f,-.35f,70,0,0,-40}, {24,.36f,.48f,-.35f,95,-8,0,-50},
+         {29,.40f,-.02f,-.30f,70,10,0,95}, {40,.40f,0,-.30f,70,10,0,90}, {50,.30f,.30f,-.20f,-70,0,0,20},
+         {64,0,0,0,0,0,0,0}},
+        // 3 breach mace: spin and jab
+        {{0,0,0,0,0,0,0,0}, {10,.34f,.22f,-.30f,80,0,0,0}, {26,.36f,.26f,-.30f,80,-25,-360,0},
+         {36,.36f,.28f,-.50f,0,0,-360,90}, {44,.34f,.22f,-.25f,-85,20,-360,0}, {58,.34f,.24f,-.25f,-85,10,-720,0},
+         {68,0,0,0,0,0,-720,0}},
+    };
+
+    // only the netherite spear uses this one: baton twirl, thrust, flip back
+    private static final float[][] SPEAR = {
+        {0,0,0,0,0,0,0,0}, {10,.35f,.25f,-.35f,85,-20,0,0}, {30,.40f,.28f,-.40f,85,0,-720,0},
+        {38,.45f,.28f,-.62f,0,0,-720,70}, {44,.45f,.28f,-.35f,0,0,-720,70}, {52,.36f,.40f,-.35f,-85,30,-720,0},
+        {62,.34f,.26f,-.30f,-85,0,-1080,0}, {72,0,0,0,0,0,-1080,0},
+    };
+
+    private static boolean canInspect(ItemStack s) {
+        return s.is(ItemTags.SWORDS) || s.is(ItemTags.AXES) || s.is(Items.MACE) || s.is(Items.NETHERITE_SPEAR);
+    }
+
+    /** Name used to save each weapon's animation, e.g. diamond_sword or breach_mace. */
+    private static String weaponId(ItemStack s) {
+        if (s.is(Items.MACE)) {
+            for (var enchantment : s.getEnchantments().keySet()) {
+                if (enchantment.is(Enchantments.BREACH)) return "breach_mace";
+                if (enchantment.is(Enchantments.DENSITY)) return "density_mace";
+            }
+        }
+        return BuiltInRegistries.ITEM.getKey(s.getItem()).getPath();
+    }
+
+    /** The animation chosen in the menu, or this weapon's default. */
+    public static int styleFor(String id) {
+        int fallback = id.equals("netherite_sword") ? 7 : id.endsWith("_axe") ? 8
+                : id.equals("breach_mace") ? 10 : id.endsWith("mace") ? 9 : 0;
+        return (int) Config.get("anim." + id, fallback) % NAMES.length;
+    }
+
+    private static float[][] keys() {
+        if (strike != null) return strike;
+        if (spinning.is(Items.NETHERITE_SPEAR)) return SPEAR;
+        int i = styleFor(weaponId(spinning));
+        return i < STYLES.length ? STYLES[i] : WEAPONS[i - STYLES.length];
+    }
 
     private static float[] sample(float partial) {
         float[][] keys = keys();
