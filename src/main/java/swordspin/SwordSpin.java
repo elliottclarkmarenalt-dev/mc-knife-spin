@@ -11,7 +11,6 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.AbstractClientPlayer;
 import net.minecraft.client.renderer.SubmitNodeCollector;
 import net.minecraft.client.renderer.entity.player.AvatarRenderer;
-import net.minecraft.world.entity.player.PlayerModelPart;
 import org.joml.Quaternionf;
 import org.joml.Vector3f;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -63,6 +62,7 @@ public class SwordSpin implements ClientModInitializer {
 
     /** Flourish played when you hit something mid-inspect; starts from the current pose. */
     private static void startStrike() {
+        if (styleFor(weaponId(spinning)) >= 12) { age = -1; return; } // recorded moves just cancel
         float[] v = sample(0);
         float angle = Mth.wrapDegrees(twirl(v));
         strike = new float[][] {
@@ -85,31 +85,65 @@ public class SwordSpin implements ClientModInitializer {
     // hold-to-spin state
     private static float lift, lastLift, angle, lastAngle, speed;
 
+    // R combo: {tick, hand x, hand y, blade angle}. Ends four turns later, so it loops cleanly.
+    private static final float[][] COMBO = {
+        {0, 0, 0, 110}, {7, 0, 0.02f, 470}, {10, -0.02f, 0.02f, 500},      // M9 roll, small settle
+        {17, -0.03f, 0.14f, 860}, {21, 0, 0.14f, 815},                     // lift into ring spin, flick back
+        {28, 0.02f, 0.03f, 1190}, {32, 0, 0.02f, 1160}, {40, 0, 0, 1550},  // roll, tilt, roll home
+    };
+    private static float dx, dy, lastDx, lastDy, holdTime, base;
+    private static boolean wasDown;
+
     private static void tickHold(Minecraft mc, boolean down) {
         ItemStack held = mc.player.getMainHandItem();
         lastLift = lift;
         lastAngle = angle;
+        lastDx = dx;
+        lastDy = dy;
         if (mc.player.swinging || (lift > 0 && held.getItem() != spinning.getItem())) {
-            lift = lastLift = angle = lastAngle = speed = 0;
+            lift = lastLift = dx = lastDx = dy = lastDy = 0;
+            wasDown = false;
         } else if (down && canInspect(held)) {
+            if (lift == 0) angle = lastAngle = 110;
+            if (!wasDown) { holdTime = 0; base = angle - 110; }
+            wasDown = true;
             spinning = held;
             age = -1;
-            lift = Math.min(1, lift + 0.15f);
-            speed = Math.min(55, speed + 5);
-            angle -= speed * Config.get("speed", 1);
-        } else if (lift > 0) { // let go: finish the turn, then drop back into the hand
-            float target = (float) Math.floor(angle / 360) * 360;
-            speed = Math.max(18, speed * 0.85f);
-            if (angle % 360 != 0) angle = Math.max(target, angle - speed);
-            else lift = Math.max(0, lift - 0.15f);
-            if (lift == 0) speed = 0;
+            lift = Math.min(1, lift + 0.2f);
+            holdTime += Config.get("speed", 1);
+            float t = holdTime % 40;
+            int i = 0;
+            while (t > COMBO[i + 1][0]) i++;
+            float[] a = COMBO[i], b = COMBO[i + 1];
+            float u = (t - a[0]) / (b[0] - a[0]);
+            u = u * u * (3 - 2 * u);
+            dx = Mth.lerp(u, a[1], b[1]);
+            dy = Mth.lerp(u, a[2], b[2]);
+            angle = base + 1440 * (int) (holdTime / 40) + Mth.lerp(u, a[3], b[3]);
+        } else if (lift > 0) { // let go: finish the current turn, then settle
+            wasDown = false;
+            float target = (float) Math.ceil((angle - 110) / 360) * 360 + 110;
+            dx *= 0.6f;
+            dy *= 0.6f;
+            if (target - angle > 0.5f) angle = Math.min(target, angle + Math.max(14, (target - angle) * 0.35f));
+            else lift = Math.max(0, lift - 0.2f);
         }
+    }
+
+    /** Position and angle of the R combo, in the same layout sample() uses. */
+    private static float[] comboPose(float partial) {
+        float[] v = new float[9];
+        v[1] = Mth.lerp(partial, lastDx, dx);
+        v[2] = Mth.lerp(partial, lastDy, dy);
+        v[4] = Mth.lerp(partial, lastAngle, angle);
+        v[8] = Mth.lerp(partial, lastLift, lift);
+        return v;
     }
 
     private static boolean holding() { return lift > 0 || lastLift > 0; }
 
     public static final String[] NAMES = {"Inspect", "Quick spin", "Butterfly", "High toss", "Reverse present", "Reverse grip", "Toss to reverse",
-            "Reap", "Axe flip", "Slam", "Spin jab", "Karambit", "Bayonet toss", "Ring spin"};
+            "Reap", "Axe flip", "Slam", "Spin jab", "Karambit", "M9 flip", "Ring spin"};
     // tick, toward centre, up, forward/back, turn, tilt, twirl
     private static final float[][][] STYLES = {
         {{0, 0, 0, 0, 0, 0, 0}, {9, .36f, .20f, -.12f, 75, 14, 0}, {26, .38f, .22f, -.12f, 88, 6, 0},
@@ -162,25 +196,9 @@ public class SwordSpin implements ClientModInitializer {
          {86,0.3f,0.4f,-0.2f,28,0,0,-1860},
          {90,0.3f,0.4f,-0.2f,28,0,0,-1875},
          {100,0f,0f,0f,0,0,0,-1800}},
-        // 5 bayonet toss, 6 ring spin
-        {{0,0f,0f,0f,0,0,0,0},
-         {10,0.25f,0.18f,-0.15f,20,55,0,0},
-         {18,0.3f,0.2f,-0.18f,70,-20,0,-90},
-         {30,0.34f,0.34f,-0.22f,80,0,0,-20},
-         {42,0.3f,0.24f,-0.2f,75,60,0,0},
-         {50,0.3f,0.66f,-0.3f,75,30,0,-360},
-         {58,0.3f,0.34f,-0.22f,75,30,0,-720},
-         {72,0.26f,0.3f,-0.2f,55,35,0,-720},
-         {84,0f,0f,0f,0,0,0,-720}},
-        {{0,0f,0f,0f,0,0,0,0},
-         {9,0.3f,0.55f,-0.22f,70,10,0,-180},
-         {22,0.32f,0.56f,-0.22f,82,0,0,-170},
-         {28,0.34f,0.44f,-0.22f,40,0,0,-100},
-         {46,0.34f,0.44f,-0.22f,40,0,0,-1180},
-         {56,0.32f,0.58f,-0.24f,-80,-10,0,-1260},
-         {68,0.32f,0.56f,-0.22f,-72,0,0,-1270},
-         {78,0.3f,0.4f,-0.2f,30,0,0,-1440},
-         {84,0f,0f,0f,0,0,0,-1440}},
+        // 5 and 6: timed frame by frame from the recording
+        {{0,0f,0f,0f,110}, {2,0f,-0.02f,0f,160}, {7,0f,0f,0f,175}, {9,0.02f,0.02f,0f,325}, {10,0.02f,0.02f,0f,360}, {12,0f,0.04f,0f,490}, {14,-0.04f,0.02f,0f,575}, {15,-0.03f,0f,0f,695}, {17,0f,0.04f,0f,770}, {19,0f,0.05f,0f,860}, {20,0f,0.02f,0f,900}, {22,-0.03f,0f,0f,940}, {24,0f,0.03f,0f,1000}, {26,0.02f,0.04f,0f,1060}, {27,0.02f,0.02f,0f,1260}, {29,0f,0.06f,0f,1475}, {30,-0.03f,0.17f,0f,1520}, {32,0f,0.1f,0.08f,1545}, {34,0f,0.03f,0f,1555}, {40,0f,0f,0f,1550}},
+        {{0,0.00f,0.00f,0.00f,110}, {2,-0.14f,0.02f,0.00f,170}, {4,-0.14f,0.03f,0.00f,140}, {6,-0.14f,0.04f,0.00f,60}, {8,-0.16f,0.04f,0.00f,45}, {9,-0.14f,0.03f,0.00f,100}, {11,-0.14f,0.02f,0.00f,150}, {12,-0.14f,0.14f,0.00f,380}, {14,-0.14f,0.27f,0.00f,630}, {16,-0.14f,0.20f,0.00f,780}, {18,-0.14f,0.06f,0.00f,750}, {30,-0.14f,0.04f,0.00f,750}, {36,0.00f,0.00f,0.00f,830}},
     };
 
     // only the netherite spear uses this one: baton twirl, thrust, flip back
@@ -227,27 +245,44 @@ public class SwordSpin implements ClientModInitializer {
         while (i < keys.length - 2 && time > keys[i + 1][0]) i++;
         float[] a = keys[i], b = keys[i + 1];
         float t = Mth.clamp((time - a[0]) / (b[0] - a[0]), 0, 1);
-        t = t * t * (3 - 2 * t); // ease in and out
+        if (a.length != 5) t = t * t * (3 - 2 * t); // recorded moves already carry their timing
         float[] v = new float[9];
         for (int n = 1; n < a.length; n++) v[n] = a[n] + (b[n] - a[n]) * t;
         v[8] = Math.min(1, Math.min(time, end - time) / 8); // blend for size
         return v;
     }
 
+    /** Where the hand is during a recorded move, easing in from the normal resting spot. */
+    private static float[] grip(float[] v, int side) {
+        float k = v[8];
+        return new float[] {
+            side * Mth.lerp(k, 0.631f, 0.28f + v[1]),
+            Mth.lerp(k, -0.663f, -0.33f + v[2]),
+            Mth.lerp(k, -0.774f, -0.75f + v[3]),
+        };
+    }
+
+    private static void roll(PoseStack pose, float[] v, int side) {
+        float[] g = grip(v, side);
+        pose.translate(g[0], g[1], g[2]);
+        pose.mulPose(Axis.ZP.rotationDegrees(side * (v[4] - 110)));
+        pose.mulPose(Axis.YP.rotationDegrees(-side * 90 * v[8]));
+        pose.translate(-side * 0.631f, 0.663f, 0.774f);
+    }
+
     private static float twirl(float[] v) { return v[6] * Math.round(Config.get("spins", 1)) + v[7]; }
 
     public static void apply(PoseStack pose, ItemStack stack, float partial, int side) {
         if (holding() && stack.getItem() == spinning.getItem()) {
-            float l = Mth.lerp(partial, lastLift, lift), a = Mth.lerp(partial, lastAngle, angle);
-            float rx = side * 0.631f, ry = -0.663f, rz = -0.774f; // end of the handle
-            pose.translate(rx - side * 0.30f * l, ry + 0.44f * l, rz - 0.22f * l);
-            pose.mulPose(Axis.YP.rotationDegrees(side * 28 * l));
-            pose.mulPose(Axis.XP.rotationDegrees(a));
-            pose.translate(-rx, -ry, -rz);
+            roll(pose, comboPose(partial), side);
             return;
         }
         if (age < 0 || stack.getItem() != spinning.getItem()) return;
         float[] v = sample(partial);
+        if (styleFor(weaponId(spinning)) >= 12) { // recorded moves: roll flat on screen around the hand
+            roll(pose, v, side);
+            return;
+        }
         float size = 1 + (Config.get("size", 1) - 1) * v[8];
         float center = Config.get("center", 1), height = Config.get("height", 1), turn = Config.get("turn", 1);
         float px = side * 0.63f, py = -0.32f, pz = -0.65f; // middle of the sword
@@ -269,13 +304,18 @@ public class SwordSpin implements ClientModInitializer {
         if ((age < 0 && !holding()) || stack.getItem() != spinning.getItem()) return;
         float x = side * 0.631f, y = -0.663f, z = -0.774f; // end of the handle
         if (holding()) {
-            float l = Mth.lerp(partial, lastLift, lift);
-            x -= side * 0.30f * l; y += 0.44f * l; z -= 0.22f * l;
+            float[] g = grip(comboPose(partial), side);
+            x = g[0]; y = g[1]; z = g[2];
         } else {
             int style = styleFor(weaponId(spinning));
             if (style < 11) return;
             float[] v = sample(partial);
-            float up = style == 12 ? Math.min(v[2], 0.34f) : v[2]; // the hand waits below during the toss
+            if (style >= 12) {
+                float[] g = grip(v, side);
+                v = new float[9];
+                x = g[0]; y = g[1]; z = g[2];
+            }
+            float up = v[2];
             x -= side * v[1] * Config.get("center", 1); y += up * Config.get("height", 1); z += v[3];
         }
         AvatarRenderer<AbstractClientPlayer> renderer = Minecraft.getInstance().getEntityRenderDispatcher().getPlayerRenderer(player);
@@ -285,8 +325,8 @@ public class SwordSpin implements ClientModInitializer {
         pose.mulPose(new Quaternionf().rotationTo(new Vector3f(-side * 0.1f, 0.995f, 0), new Vector3f(-side * 0.44f, 0.81f, -0.39f)));
         pose.scale(0.55f, 0.9f, 0.55f);
         pose.translate(side * 0.44f, -0.74f, 0); // put the end of the arm on the handle
-        if (side > 0) renderer.renderRightHand(pose, collector, light, skin, player.isModelPartShown(PlayerModelPart.RIGHT_SLEEVE));
-        else renderer.renderLeftHand(pose, collector, light, skin, player.isModelPartShown(PlayerModelPart.LEFT_SLEEVE));
+        if (side > 0) renderer.renderRightHand(pose, collector, light, skin, false);
+        else renderer.renderLeftHand(pose, collector, light, skin, false);
         pose.popPose();
     }
 
@@ -297,7 +337,7 @@ public class SwordSpin implements ClientModInitializer {
         float partial = mc.getDeltaTracker().getGameTimeDeltaPartialTick(false);
         if (holding()) {
             pose.translate(0, 0.25f, 0.03f);
-            pose.mulPose(Axis.XP.rotationDegrees(Mth.lerp(partial, lastAngle, angle)));
+            pose.mulPose(Axis.XP.rotationDegrees(Mth.lerp(partial, lastAngle, angle) - 110));
             pose.translate(0, -0.25f, -0.03f);
             return;
         }
