@@ -8,6 +8,12 @@ import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.player.AbstractClientPlayer;
+import net.minecraft.client.renderer.SubmitNodeCollector;
+import net.minecraft.client.renderer.entity.player.AvatarRenderer;
+import net.minecraft.world.entity.player.PlayerModelPart;
+import org.joml.Quaternionf;
+import org.joml.Vector3f;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.client.renderer.entity.state.ArmedEntityRenderState;
 import net.minecraft.client.renderer.entity.state.AvatarRenderState;
@@ -34,8 +40,12 @@ public class SwordSpin implements ClientModInitializer {
                 "Spin sword", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_V,
                 category));
 
+        KeyMapping hold = KeyMappingHelper.registerKeyMapping(new KeyMapping(
+                "Hold to spin", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_R, category));
+
         ClientTickEvents.END_CLIENT_TICK.register(mc -> {
             if (mc.player == null) { age = -1; return; }
+            tickHold(mc, hold.isDown());
             ItemStack held = mc.player.getMainHandItem();
             while (menu.consumeClick()) mc.gui.setScreen(new MenuScreen());
             while (key.consumeClick()) {
@@ -72,8 +82,34 @@ public class SwordSpin implements ClientModInitializer {
         if (canInspect(held)) { age = 0; spinning = held; strike = null; }
     }
 
+    // hold-to-spin state
+    private static float lift, lastLift, angle, lastAngle, speed;
+
+    private static void tickHold(Minecraft mc, boolean down) {
+        ItemStack held = mc.player.getMainHandItem();
+        lastLift = lift;
+        lastAngle = angle;
+        if (mc.player.swinging || (lift > 0 && held.getItem() != spinning.getItem())) {
+            lift = lastLift = angle = lastAngle = speed = 0;
+        } else if (down && canInspect(held)) {
+            spinning = held;
+            age = -1;
+            lift = Math.min(1, lift + 0.15f);
+            speed = Math.min(55, speed + 5);
+            angle -= speed * Config.get("speed", 1);
+        } else if (lift > 0) { // let go: finish the turn, then drop back into the hand
+            float target = (float) Math.floor(angle / 360) * 360;
+            speed = Math.max(18, speed * 0.85f);
+            if (angle % 360 != 0) angle = Math.max(target, angle - speed);
+            else lift = Math.max(0, lift - 0.15f);
+            if (lift == 0) speed = 0;
+        }
+    }
+
+    private static boolean holding() { return lift > 0 || lastLift > 0; }
+
     public static final String[] NAMES = {"Inspect", "Quick spin", "Butterfly", "High toss", "Reverse present", "Reverse grip", "Toss to reverse",
-            "Reap", "Axe flip", "Slam", "Spin jab", "Karambit"};
+            "Reap", "Axe flip", "Slam", "Spin jab", "Karambit", "Bayonet toss", "Ring spin"};
     // tick, toward centre, up, forward/back, turn, tilt, twirl
     private static final float[][][] STYLES = {
         {{0, 0, 0, 0, 0, 0, 0}, {9, .36f, .20f, -.12f, 75, 14, 0}, {26, .38f, .22f, -.12f, 88, 6, 0},
@@ -126,6 +162,25 @@ public class SwordSpin implements ClientModInitializer {
          {86,0.3f,0.4f,-0.2f,28,0,0,-1860},
          {90,0.3f,0.4f,-0.2f,28,0,0,-1875},
          {100,0f,0f,0f,0,0,0,-1800}},
+        // 5 bayonet toss, 6 ring spin
+        {{0,0f,0f,0f,0,0,0,0},
+         {10,0.25f,0.18f,-0.15f,20,55,0,0},
+         {18,0.3f,0.2f,-0.18f,70,-20,0,-90},
+         {30,0.34f,0.34f,-0.22f,80,0,0,-20},
+         {42,0.3f,0.24f,-0.2f,75,60,0,0},
+         {50,0.3f,0.66f,-0.3f,75,30,0,-360},
+         {58,0.3f,0.34f,-0.22f,75,30,0,-720},
+         {72,0.26f,0.3f,-0.2f,55,35,0,-720},
+         {84,0f,0f,0f,0,0,0,-720}},
+        {{0,0f,0f,0f,0,0,0,0},
+         {9,0.3f,0.55f,-0.22f,70,10,0,-180},
+         {22,0.32f,0.56f,-0.22f,82,0,0,-170},
+         {28,0.34f,0.44f,-0.22f,40,0,0,-100},
+         {46,0.34f,0.44f,-0.22f,40,0,0,-1180},
+         {56,0.32f,0.58f,-0.24f,-80,-10,0,-1260},
+         {68,0.32f,0.56f,-0.22f,-72,0,0,-1270},
+         {78,0.3f,0.4f,-0.2f,30,0,0,-1440},
+         {84,0f,0f,0f,0,0,0,-1440}},
     };
 
     // only the netherite spear uses this one: baton twirl, thrust, flip back
@@ -152,7 +207,7 @@ public class SwordSpin implements ClientModInitializer {
 
     /** The animation chosen in the menu, or this weapon's default. */
     public static int styleFor(String id) {
-        int fallback = id.equals("netherite_sword") ? 11 : id.endsWith("_axe") ? 8
+        int fallback = id.equals("netherite_sword") ? 12 : id.equals("diamond_sword") ? 13 : id.endsWith("_axe") ? 8
                 : id.equals("breach_mace") ? 10 : id.endsWith("mace") ? 9 : 0;
         return (int) Config.get("anim." + id, fallback) % NAMES.length;
     }
@@ -182,16 +237,24 @@ public class SwordSpin implements ClientModInitializer {
     private static float twirl(float[] v) { return v[6] * Math.round(Config.get("spins", 1)) + v[7]; }
 
     public static void apply(PoseStack pose, ItemStack stack, float partial, int side) {
+        if (holding() && stack.getItem() == spinning.getItem()) {
+            float l = Mth.lerp(partial, lastLift, lift), a = Mth.lerp(partial, lastAngle, angle);
+            float rx = side * 0.631f, ry = -0.663f, rz = -0.774f; // end of the handle
+            pose.translate(rx - side * 0.30f * l, ry + 0.44f * l, rz - 0.22f * l);
+            pose.mulPose(Axis.YP.rotationDegrees(side * 28 * l));
+            pose.mulPose(Axis.XP.rotationDegrees(a));
+            pose.translate(-rx, -ry, -rz);
+            return;
+        }
         if (age < 0 || stack.getItem() != spinning.getItem()) return;
         float[] v = sample(partial);
         float size = 1 + (Config.get("size", 1) - 1) * v[8];
         float center = Config.get("center", 1), height = Config.get("height", 1), turn = Config.get("turn", 1);
         float px = side * 0.63f, py = -0.32f, pz = -0.65f; // middle of the sword
-        if (styleFor(weaponId(spinning)) == NAMES.length - 1) {
+        if (styleFor(weaponId(spinning)) >= 11) { // these three turn around the handle end
             // Karambit turns around the end of the handle, like a finger ring
             px = side * 0.631f; py = -0.663f; pz = -0.774f;
         }
-        if (stack.is(Items.NETHERITE_SWORD)) { px -= side * 0.26f; py += 0.025f; } // the pack holds it nearer the middle
         pose.translate(px - side * v[1] * center, py + v[2] * height, pz + v[3]);
         pose.mulPose(Axis.ZP.rotationDegrees(side * v[5]));
         pose.mulPose(Axis.YP.rotationDegrees(side * v[4] * turn));
@@ -200,11 +263,45 @@ public class SwordSpin implements ClientModInitializer {
         pose.translate(-px, -py, -pz);
     }
 
+    /** Draws your own vanilla arm under the handle during the handle-end spins. */
+    public static void drawArm(PoseStack pose, SubmitNodeCollector collector, int light, AbstractClientPlayer player,
+                               ItemStack stack, float partial, int side) {
+        if ((age < 0 && !holding()) || stack.getItem() != spinning.getItem()) return;
+        float x = side * 0.631f, y = -0.663f, z = -0.774f; // end of the handle
+        if (holding()) {
+            float l = Mth.lerp(partial, lastLift, lift);
+            x -= side * 0.30f * l; y += 0.44f * l; z -= 0.22f * l;
+        } else {
+            int style = styleFor(weaponId(spinning));
+            if (style < 11) return;
+            float[] v = sample(partial);
+            float up = style == 12 ? Math.min(v[2], 0.34f) : v[2]; // the hand waits below during the toss
+            x -= side * v[1] * Config.get("center", 1); y += up * Config.get("height", 1); z += v[3];
+        }
+        AvatarRenderer<AbstractClientPlayer> renderer = Minecraft.getInstance().getEntityRenderDispatcher().getPlayerRenderer(player);
+        Identifier skin = player.getSkin().body().texturePath();
+        pose.pushPose();
+        pose.translate(x, y, z);
+        pose.mulPose(new Quaternionf().rotationTo(new Vector3f(-side * 0.1f, 0.995f, 0), new Vector3f(-side * 0.44f, 0.81f, -0.39f)));
+        pose.scale(0.55f, 0.9f, 0.55f);
+        pose.translate(side * 0.44f, -0.74f, 0); // put the end of the arm on the handle
+        if (side > 0) renderer.renderRightHand(pose, collector, light, skin, player.isModelPartShown(PlayerModelPart.RIGHT_SLEEVE));
+        else renderer.renderLeftHand(pose, collector, light, skin, player.isModelPartShown(PlayerModelPart.LEFT_SLEEVE));
+        pose.popPose();
+    }
+
     public static void applyThirdPerson(PoseStack pose, ArmedEntityRenderState state, ItemStack stack, HumanoidArm arm) {
         Minecraft mc = Minecraft.getInstance();
-        if (age < 0 || mc.player == null || stack.getItem() != spinning.getItem() || arm != mc.player.getMainArm()) return;
+        if ((age < 0 && !holding()) || mc.player == null || stack.getItem() != spinning.getItem() || arm != mc.player.getMainArm()) return;
         if (!(state instanceof AvatarRenderState avatar) || avatar.id != mc.player.getId()) return;
-        float[] v = sample(mc.getDeltaTracker().getGameTimeDeltaPartialTick(false));
+        float partial = mc.getDeltaTracker().getGameTimeDeltaPartialTick(false);
+        if (holding()) {
+            pose.translate(0, 0.25f, 0.03f);
+            pose.mulPose(Axis.XP.rotationDegrees(Mth.lerp(partial, lastAngle, angle)));
+            pose.translate(0, -0.25f, -0.03f);
+            return;
+        }
+        float[] v = sample(partial);
         float size = 1 + (Config.get("size", 1) - 1) * v[8];
         float px = 0, py = 0.25f, pz = 0.03f; // middle of the sword in the hand
         pose.translate(px, py + v[2] * 0.5f * Config.get("height", 1), pz);

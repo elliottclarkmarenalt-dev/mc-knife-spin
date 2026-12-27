@@ -21,7 +21,9 @@ public class HandMixin {
                                  SubmitNodeCollector collector, int light, CallbackInfo ci) {
         pose.pushPose();
         if (hand != InteractionHand.MAIN_HAND) return;
-        SwordSpin.apply(pose, stack, partial, player.getMainArm() == HumanoidArm.RIGHT ? 1 : -1);
+        int side = player.getMainArm() == HumanoidArm.RIGHT ? 1 : -1;
+        SwordSpin.drawArm(pose, collector, light, player, stack, partial, side);
+        SwordSpin.apply(pose, stack, partial, side);
     }
 
     @Inject(method = "submitArmWithItem", at = @At("RETURN"))
